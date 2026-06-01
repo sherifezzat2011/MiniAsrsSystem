@@ -1,0 +1,6 @@
+@MiniAsrsSystem.Api_HostAddress = http://localhost:5030
+
+GET {{MiniAsrsSystem.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

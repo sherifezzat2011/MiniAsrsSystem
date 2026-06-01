@@ -1,0 +1,18 @@
+bin/
+obj/
+.vs/
+.vscode/
+
+*.user
+*.suo
+*.log
+
+*.db
+*.db-shm
+*.db-wal
+
+Thumbs.db
+Desktop.ini
+
+# Duplicate extracted copy inside the real solution folder.
+MiniAsrsSystem-main/MiniAsrsSystem-main (2)/MiniAsrsSystem-main (1)/MiniAsrsSystem-main/MiniAsrsSystem-main/

@@ -1,0 +1,316 @@
+@page "/"
+@rendermode InteractiveServer
+@using MiniAsrsSystem.Dashboard.Services
+@using MiniAsrsSystem.Shared.Enums
+@using MiniAsrsSystem.Shared.Models
+@inject AsrsApiClient ApiClient
+
+<PageTitle>Mini ASRS Dashboard</PageTitle>
+
+<div class="hero-panel">
+    <div>
+        <p class="eyebrow">Graduation Project Demo</p>
+        <h1>Mini ASRS System with QR + Dashboard</h1>
+        <p class="hero-copy">Manage 4 storage slots, simulate the ESP32 workflow, and track every storage operation from one page.</p>
+    </div>
+    <button class="btn btn-light hero-button" @onclick="RefreshDashboardAsync" disabled="@isBusy">Refresh Dashboard</button>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(pageMessage))
+{
+    <div class="status-banner @(pageMessageIsError ? "status-error" : "status-success")">@pageMessage</div>
+}
+
+@if (dashboard is null)
+{
+    <div class="loading-panel">Loading dashboard data...</div>
+}
+else
+{
+    <section class="summary-grid">
+        <div class="summary-card">
+            <span>Total Slots</span>
+            <strong>@dashboard.TotalSlots</strong>
+        </div>
+        <div class="summary-card">
+            <span>Empty Slots</span>
+            <strong>@dashboard.EmptySlots</strong>
+        </div>
+        <div class="summary-card">
+            <span>Occupied Slots</span>
+            <strong>@dashboard.OccupiedSlots</strong>
+        </div>
+        <div class="summary-card">
+            <span>Reserved Slots</span>
+            <strong>@dashboard.ReservedSlots</strong>
+        </div>
+    </section>
+
+    <section class="dashboard-grid">
+        <div class="panel">
+            <div class="panel-header">
+                <h2>Slots Grid</h2>
+                <span>Current status of all 4 slots</span>
+            </div>
+            <div class="slots-grid">
+                @foreach (var slot in dashboard.CurrentSlots)
+                {
+                    <div class="slot-card @GetStatusClass(slot.Status)">
+                        <div class="slot-card-head">
+                            <strong>Slot @slot.SlotNumber</strong>
+                            <span>@slot.Status</span>
+                        </div>
+                        <div class="slot-card-body">
+                            <div><label>QR Code</label><p>@(slot.ProductQrCode ?? "-")</p></div>
+                            <div><label>Product</label><p>@(slot.ProductName ?? "-")</p></div>
+                            <div><label>Updated</label><p>@slot.UpdatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</p></div>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+
+        <div class="panel flow-panel">
+            <div class="panel-header">
+                <h2>Store Product</h2>
+                <span>Simulate `store-request`</span>
+            </div>
+            <div class="form-stack">
+                <label>Product QR Code</label>
+                <input class="form-control" @bind="storeRequest.ProductQrCode" placeholder="QR-1001" />
+                <label>Product Name</label>
+                <input class="form-control" @bind="storeRequest.ProductName" placeholder="Motor" />
+                <button class="btn btn-primary" @onclick="RequestStoreAsync" disabled="@isBusy">Request Store</button>
+            </div>
+            @if (storeResponse is not null)
+            {
+                <div class="response-box @(storeResponse.Success ? "response-success" : "response-error")">
+                    <strong>@storeResponse.Message</strong>
+                    <span>Assigned Slot: @(storeResponse.SlotNumber?.ToString() ?? "-")</span>
+                </div>
+            }
+            <small class="text-muted">Use manual confirm only for dashboard-only simulation. With ESP32 connected, let the robot poll the API and complete the command.</small>
+            <button class="btn btn-outline-dark" @onclick="ConfirmStoreAsync" disabled="@(!CanConfirmStore || isBusy)">Confirm Store</button>
+        </div>
+
+        <div class="panel flow-panel">
+            <div class="panel-header">
+                <h2>Retrieve Product</h2>
+                <span>Simulate `retrieve-request`</span>
+            </div>
+            <div class="form-stack">
+                <label>Stored Product QR Code</label>
+                <input class="form-control" list="stored-products" @bind="retrieveRequest.ProductQrCode" placeholder="QR-1001" />
+                <datalist id="stored-products">
+                    @foreach (var product in dashboard.StoredProducts)
+                    {
+                        <option value="@product.QrCode">@product.Name</option>
+                    }
+                </datalist>
+                <button class="btn btn-warning" @onclick="RequestRetrieveAsync" disabled="@isBusy">Request Retrieve</button>
+            </div>
+            @if (retrieveResponse is not null)
+            {
+                <div class="response-box @(retrieveResponse.Success ? "response-success" : "response-error")">
+                    <strong>@retrieveResponse.Message</strong>
+                    <span>Assigned Slot: @(retrieveResponse.SlotNumber?.ToString() ?? "-")</span>
+                </div>
+            }
+            <small class="text-muted">Use manual confirm only for dashboard-only simulation. With ESP32 connected, let the robot poll the API and complete the command.</small>
+            <button class="btn btn-outline-dark" @onclick="ConfirmRetrieveAsync" disabled="@(!CanConfirmRetrieve || isBusy)">Confirm Retrieve</button>
+        </div>
+    </section>
+
+    <section class="panel">
+        <div class="panel-header">
+            <h2>History</h2>
+            <span>Latest operation history</span>
+        </div>
+        <div class="table-shell">
+            <table class="table history-table">
+                <thead>
+                    <tr>
+                        <th>Time</th>
+                        <th>Action</th>
+                        <th>Product</th>
+                        <th>Slot</th>
+                        <th>Status</th>
+                        <th>Message</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var item in dashboard.LatestHistory)
+                    {
+                        <tr>
+                            <td>@item.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</td>
+                            <td>@item.Action</td>
+                            <td>@($"{item.ProductQrCode} {(string.IsNullOrWhiteSpace(item.ProductName) ? string.Empty : $"- {item.ProductName}")}")</td>
+                            <td>@(item.SlotNumber?.ToString() ?? "-")</td>
+                            <td><span class="history-status @(GetHistoryStatusClass(item.Status))">@item.Status</span></td>
+                            <td>@item.Message</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+
+@code {
+    private DashboardDto? dashboard;
+    private StoreRequestDto storeRequest = new();
+    private RetrieveRequestDto retrieveRequest = new();
+    private StoreRequestResponseDto? storeResponse;
+    private RetrieveRequestResponseDto? retrieveResponse;
+    private ConfirmStoreRequestDto? pendingStoreConfirmation;
+    private ConfirmRetrieveRequestDto? pendingRetrieveConfirmation;
+    private string? pageMessage;
+    private bool pageMessageIsError;
+    private bool isBusy;
+
+    private bool CanConfirmStore => pendingStoreConfirmation is not null && storeResponse?.Success == true;
+    private bool CanConfirmRetrieve => pendingRetrieveConfirmation is not null && retrieveResponse?.Success == true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshDashboardAsync();
+    }
+
+    private async Task RequestStoreAsync()
+    {
+        isBusy = true;
+        ClearPageMessage();
+
+        storeResponse = await ApiClient.RequestStoreAsync(storeRequest);
+        if (storeResponse.Success && storeResponse.SlotNumber.HasValue)
+        {
+            pendingStoreConfirmation = new ConfirmStoreRequestDto
+            {
+                ProductQrCode = storeRequest.ProductQrCode,
+                SlotNumber = storeResponse.SlotNumber.Value
+            };
+            SetPageMessage(storeResponse.Message, false);
+        }
+        else
+        {
+            pendingStoreConfirmation = null;
+            SetPageMessage(storeResponse.Message, true);
+        }
+
+        await RefreshDashboardCoreAsync();
+        isBusy = false;
+    }
+
+    private async Task ConfirmStoreAsync()
+    {
+        if (pendingStoreConfirmation is null)
+        {
+            return;
+        }
+
+        isBusy = true;
+        ClearPageMessage();
+
+        var response = await ApiClient.ConfirmStoreAsync(pendingStoreConfirmation);
+        SetPageMessage(response.Message, !response.Success);
+
+        if (response.Success)
+        {
+            pendingStoreConfirmation = null;
+            storeRequest = new StoreRequestDto();
+            storeResponse = null;
+        }
+
+        await RefreshDashboardCoreAsync();
+        isBusy = false;
+    }
+
+    private async Task RequestRetrieveAsync()
+    {
+        isBusy = true;
+        ClearPageMessage();
+
+        retrieveResponse = await ApiClient.RequestRetrieveAsync(retrieveRequest);
+        if (retrieveResponse.Success && retrieveResponse.SlotNumber.HasValue)
+        {
+            pendingRetrieveConfirmation = new ConfirmRetrieveRequestDto
+            {
+                ProductQrCode = retrieveRequest.ProductQrCode,
+                SlotNumber = retrieveResponse.SlotNumber.Value
+            };
+            SetPageMessage(retrieveResponse.Message, false);
+        }
+        else
+        {
+            pendingRetrieveConfirmation = null;
+            SetPageMessage(retrieveResponse.Message, true);
+        }
+
+        await RefreshDashboardCoreAsync();
+        isBusy = false;
+    }
+
+    private async Task ConfirmRetrieveAsync()
+    {
+        if (pendingRetrieveConfirmation is null)
+        {
+            return;
+        }
+
+        isBusy = true;
+        ClearPageMessage();
+
+        var response = await ApiClient.ConfirmRetrieveAsync(pendingRetrieveConfirmation);
+        SetPageMessage(response.Message, !response.Success);
+
+        if (response.Success)
+        {
+            pendingRetrieveConfirmation = null;
+            retrieveRequest = new RetrieveRequestDto();
+            retrieveResponse = null;
+        }
+
+        await RefreshDashboardCoreAsync();
+        isBusy = false;
+    }
+
+    private async Task RefreshDashboardAsync()
+    {
+        isBusy = true;
+        await RefreshDashboardCoreAsync();
+        isBusy = false;
+    }
+
+    private async Task RefreshDashboardCoreAsync()
+    {
+        dashboard = await ApiClient.GetDashboardAsync();
+    }
+
+    private void SetPageMessage(string message, bool isError)
+    {
+        pageMessage = message;
+        pageMessageIsError = isError;
+    }
+
+    private void ClearPageMessage()
+    {
+        pageMessage = null;
+        pageMessageIsError = false;
+    }
+
+    private static string GetStatusClass(SlotStatus status) => status switch
+    {
+        SlotStatus.Empty => "slot-empty",
+        SlotStatus.Occupied => "slot-occupied",
+        SlotStatus.ReservedForStore => "slot-reserved-store",
+        SlotStatus.ReservedForRetrieve => "slot-reserved-retrieve",
+        _ => string.Empty
+    };
+
+    private static string GetHistoryStatusClass(string status) => status switch
+    {
+        "Success" => "history-success",
+        "Pending" => "history-pending",
+        _ => "history-failed"
+    };
+}
